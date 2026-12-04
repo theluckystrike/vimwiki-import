@@ -6,8 +6,9 @@ export interface Plan { options: Options; pages: Page[]; issues: Issue[] }
 
 /** Resolve dot segments without a filesystem API. Refuse paths above the vault. */
 export function cleanPath(value: string): string {
+	if (typeof value !== 'string') return '';
 	const parts: string[] = [];
-	for (const part of value.replace(/\\/g, '/').normalize().split('/')) {
+	for (const part of value.replace(/^\uFEFF/, '').trim().replace(/\\/g, '/').normalize().split('/')) {
 		if (!part || part === '.') continue;
 		if (part === '..') { if (!parts.length) throw new Error('Path leaves the vault.'); parts.pop(); }
 		else { if ([...part].some(c => c.charCodeAt(0) < 32) || /[:*?"<>|#^]/.test(part)) throw new Error('Path has an unsupported character.'); parts.push(part); }
@@ -15,29 +16,38 @@ export function cleanPath(value: string): string {
 	return parts.join('/');
 }
 export function validDiary(name: string): boolean {
+	if (typeof name !== 'string') return false;
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(name)) return false;
 	const d = new Date(`${name}T00:00:00Z`);
 	return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === name;
 }
 export function planImport(files: Source[], input: Options): Plan {
-	const options: Options = { source: cleanPath(input.source), destination: cleanPath(input.destination), ...(input.diary ? { diary: cleanPath(input.diary) } : {}) };
+	if (!input || typeof input !== 'object') throw new Error('Use separate source and destination folders.');
+	const cleanedDiary = typeof input.diary === 'string' ? cleanPath(input.diary) : '';
+	const options: Options = { source: cleanPath(input.source), destination: cleanPath(input.destination), ...(cleanedDiary ? { diary: cleanedDiary } : {}) };
 	if (!options.source || !options.destination || options.destination === options.source || options.destination.startsWith(`${options.source}/`) || options.source.startsWith(`${options.destination}/`)) throw new Error('Use separate source and destination folders.');
 	if (options.diary && (options.diary === options.source || options.diary.startsWith(`${options.source}/`) || options.source.startsWith(`${options.diary}/`))) throw new Error('Daily-note folder overlaps the source.');
-	const selected = files.filter(f => f.path.startsWith(`${options.source}/`) && f.path.endsWith('.wiki')).sort((a,b) => a.path.localeCompare(b.path));
+	const safeFiles = Array.isArray(files) ? files.filter((f): f is Source => Boolean(f && typeof f.path === 'string' && typeof f.text === 'string')) : [];
+	const selected = safeFiles
+		.map(f => ({ ...f, normalizedRaw: f.path.replace(/^\uFEFF/, '').replace(/\\/g, '/') }))
+		.filter(f => f.normalizedRaw.startsWith(`${options.source}/`) && f.normalizedRaw.endsWith('.wiki'))
+		.sort((a,b) => a.normalizedRaw.localeCompare(b.normalizedRaw));
 	const map = new Map<string, string>();
 	const outputs = new Set<string>();
 	const issues: Issue[] = [];
 	const kept: Source[] = [];
 	for (const f of selected) {
-		try { cleanPath(f.path); } catch { issues.push({source:f.path,target:f.path,reason:'Unsupported file name; page skipped.'}); continue; }
-		const rel = f.path.slice(options.source.length + 1, -5);
+		let cleaned: string;
+		try { cleaned = cleanPath(f.normalizedRaw); } catch { issues.push({source:f.path,target:f.path,reason:'Unsupported file name; page skipped.'}); continue; }
+		if (!cleaned.startsWith(`${options.source}/`) || !cleaned.endsWith('.wiki')) { issues.push({source:f.path,target:f.path,reason:'Unsupported file name; page skipped.'}); continue; }
+		const rel = cleaned.slice(options.source.length + 1, -5);
 		const name = rel.split('/').pop() ?? rel;
 		const output = options.diary && rel.startsWith('diary/') && validDiary(name) ? `${options.diary}/${name}.md` : `${options.destination}/${rel}.md`;
 		// Case-insensitive file systems cannot hold both; links to a skipped page stay unresolved.
-		if (outputs.has(output.toLowerCase())) { issues.push({source:f.path,target:output,reason:'Duplicate output path; page skipped.'}); continue; }
+		if (outputs.has(output.toLowerCase())) { issues.push({source:cleaned,target:output,reason:'Duplicate output path; page skipped.'}); continue; }
 		outputs.add(output.toLowerCase());
-		map.set(f.path, output);
-		kept.push(f);
+		map.set(cleaned, output);
+		kept.push({ path: cleaned, text: f.text });
 	}
 	const pages: Page[] = [];
 	for (const f of kept) {
@@ -51,11 +61,12 @@ export function planImport(files: Source[], input: Options): Plan {
 function convert(file: Source, map: Map<string,string>, root: string): { text: string; issues: Issue[] } {
 	const issues: Issue[] = [];
 	const warn = (target: string, reason: string) => issues.push({source:file.path,target,reason});
+	const rawText = (typeof file.text === 'string' ? file.text : '').replace(/^\uFEFF/, '');
 	let code = false;
 	let fenceLength = 3;
-	for (const match of file.text.matchAll(/`+/g)) fenceLength = Math.max(fenceLength, match[0].length + 1);
+	for (const match of rawText.matchAll(/`+/g)) fenceLength = Math.max(fenceLength, match[0].length + 1);
 	const fence = '`'.repeat(fenceLength);
-	const text = file.text.replace(/\r\n/g,'\n').split('\n').map(line => {
+	const text = rawText.replace(/\r\n?/g,'\n').split('\n').map(line => {
 		const open = code ? null : line.match(/^\s*\{\{\{(.*)$/);
 		if (open) {
 			code=true;
@@ -99,10 +110,14 @@ function convert(file: Source, map: Map<string,string>, root: string): { text: s
 
 export interface ImportRecord { source: string; destination: string; issues: Issue[] }
 export function reportText(title: string, lines: string[], issues: Issue[]): string {
-	return `# ${title}\n\n${lines.join('\n')}\n\n## Review\n\n` + (issues.length ? issues.map(i => `- ${JSON.stringify(i.source)} → ${JSON.stringify(i.target)}: ${i.reason}`).join('\n') : 'No conversion warnings.');
+	const safeTitle = typeof title === 'string' ? title : '';
+	const safeLines = Array.isArray(lines) ? lines : [];
+	const safeIssues = Array.isArray(issues) ? issues : [];
+	return `# ${safeTitle}\n\n${safeLines.join('\n')}\n\n## Review\n\n` + (safeIssues.length ? safeIssues.map(i => `- ${JSON.stringify(i.source)} → ${JSON.stringify(i.target)}: ${i.reason}`).join('\n') : 'No conversion warnings.');
 }
 export function combinedReport(records: ImportRecord[]): string {
-	return reportText('Vimwiki unresolved links', ['These are the latest saved import results for each source folder. They are not a new scan.'], records.flatMap(r => r.issues.filter(i => i.reason.startsWith('Unresolved link'))));
+	const safeRecords = Array.isArray(records) ? records : [];
+	return reportText('Vimwiki unresolved links', ['These are the latest saved import results for each source folder. They are not a new scan.'], safeRecords.flatMap(r => (r && Array.isArray(r.issues) ? r.issues.filter(i => i && typeof i.reason === 'string' && i.reason.startsWith('Unresolved link')) : [])));
 }
 
 export function assessPage(before: string, current: string | null, exists: boolean, cancelled = false): string {

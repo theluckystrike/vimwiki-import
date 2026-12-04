@@ -28,7 +28,7 @@ export default class VimwikiImportPlugin extends Plugin {
 		this.addCommand({id:'preview-import',name:'Preview import',callback:()=>new ImportModal(this).open()});
 		this.addCommand({id:'unresolved-report',name:'Create unresolved-link report (pro)',callback:()=>{if(!isPro()){proNotice('The combined report needs Pro.');return;}void this.writeCombined().catch(e=>new Notice(String(e)));}});
 	}
-	onunload(): void {this.pro=null;resetPro();}
+	onunload(): void {this.busy=false;this.pro=null;resetPro();}
 	async loadSettings(): Promise<void> {
 		const saved=await this.loadData() as {settings?: Partial<VimwikiImportSettings>; records?: ImportRecord[]} | null;
 		this.settings=normalizeSettings(saved?.settings);
@@ -36,8 +36,12 @@ export default class VimwikiImportPlugin extends Plugin {
 	}
 	async saveSettings(): Promise<void> {await this.saveData({settings:this.settings,records:this.records});}
 	async preview(source: string, destination: string, diary = ''): Promise<Plan> {
-		if (diary && !isPro()) throw new Error('Diary mapping needs Pro.');
-		const options={source:normalizePath(cleanPath(source)),destination:normalizePath(cleanPath(destination)),diary:diary ? normalizePath(cleanPath(diary)) : ''};
+		const cleanedDiary = typeof diary === 'string' ? cleanPath(diary) : '';
+		if (cleanedDiary && !isPro()) throw new Error('Diary mapping needs Pro.');
+		const cleanedSource = cleanPath(source);
+		const cleanedDest = cleanPath(destination);
+		if (!cleanedSource || !cleanedDest) throw new Error('Use separate source and destination folders.');
+		const options={source:normalizePath(cleanedSource),destination:normalizePath(cleanedDest),diary:cleanedDiary ? normalizePath(cleanedDiary) : ''};
 		if (this.app.vault.getAbstractFileByPath(options.destination)) throw new Error('Select a new destination folder.');
 		const files=this.app.vault.getFiles().filter(f=>f.path.startsWith(`${options.source}/`) && f.extension==='wiki');
 		const snapshots=[];
@@ -67,7 +71,8 @@ export default class VimwikiImportPlugin extends Plugin {
 					const file=this.app.vault.getFileByPath(page.path);
 					const reason=assessPage(page.text,file ? await this.app.vault.read(file) : null,!!this.app.vault.getAbstractFileByPath(page.output));
 					if (reason) {issues.push({source:page.path,target:page.output,reason});continue;}
-					await this.ensureFolder(page.output.slice(0,page.output.lastIndexOf('/')));
+					const slash=page.output.lastIndexOf('/');
+					if (slash > 0) await this.ensureFolder(page.output.slice(0,slash));
 					await this.app.vault.create(normalizePath(page.output),page.markdown);created.push(page.output);
 				} catch(e) {issues.push({source:page.path,target:page.output,reason:`Write failed; page skipped. ${String(e)}`});}
 			}

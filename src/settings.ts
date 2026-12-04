@@ -6,7 +6,8 @@ import { helloSettingItems } from './hello/settings';
 export interface VimwikiImportSettings { source: string; destination: string; diary: string }
 export const DEFAULT_SETTINGS: VimwikiImportSettings = { source: '', destination: 'Vimwiki notes', diary: '' };
 export function normalizeSettings(saved: Partial<VimwikiImportSettings> | null | undefined): VimwikiImportSettings {
-	return Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k,v]) => [k, typeof saved?.[k as keyof VimwikiImportSettings] === 'string' ? saved[k as keyof VimwikiImportSettings] : v])) as unknown as VimwikiImportSettings;
+	if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { ...DEFAULT_SETTINGS };
+	return Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k,v]) => [k, typeof saved[k as keyof VimwikiImportSettings] === 'string' ? saved[k as keyof VimwikiImportSettings] : v])) as unknown as VimwikiImportSettings;
 }
 export class VimwikiImportSettingTab extends PluginSettingTab {
 	constructor(app: ConstructorParameters<typeof PluginSettingTab>[0], public plugin: VimwikiImportPlugin) { super(app,plugin); }

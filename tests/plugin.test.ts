@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from 'obsidian-test-mocks/obsidian';
 import VimwikiImportPlugin from '../src/main';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/settings';
-import { planImport, cleanPath, combinedReport } from '../src/importer';
+import { planImport, cleanPath, combinedReport, reportText, validDiary } from '../src/importer';
 import { bindPro, resetPro, isPro, SPONSORS } from '../src/pro';
 import manifest from '../manifest.json';
 afterEach(()=>resetPro());
@@ -74,5 +74,41 @@ describe('paths and settings',()=>{
  it('keeps sponsor terms and follows manager state',()=>{
   expect(SPONSORS).toMatchObject({clientId:'Ov23lic5UPGPZqhBlBGg',minMonthlyUsd:5,oneTimeUsd:15});
   expect(isPro()).toBe(false);bindPro({isPro:()=>true,onChange:()=>()=>undefined} as never);expect(isPro()).toBe(true);resetPro();expect(isPro()).toBe(false);
+ });
+});
+describe('defensive edge cases',()=>{
+ it('guards cleanPath and validDiary against null, BOM, and Windows paths',()=>{
+  expect(cleanPath(null as never)).toBe('');
+  expect(cleanPath(undefined as never)).toBe('');
+  expect(cleanPath('\uFEFF  Wiki\\sub\\note.wiki  ')).toBe('Wiki/sub/note.wiki');
+  expect(validDiary(null as never)).toBe(false);
+  expect(validDiary('2026-02-30')).toBe(false);
+  expect(validDiary('2026-10-14')).toBe(true);
+ });
+ it('handles BOM, CRLF/CR, Windows paths, traversal attempts, and malformed entries in planImport',()=>{
+  const plan=planImport([
+   null as never,
+   {path:'Wiki\\a.wiki',text:'\uFEFF= Title =\r\n[[sub\\b]]\rNext'},
+   {path:'Wiki\\sub\\b.wiki',text:'Body'},
+   {path:'Wiki/../outside.wiki',text:'Escape'},
+  ],{source:'Wiki\\',destination:'Notes\\',diary:'   '});
+  expect(plan.pages.map(p=>p.output)).toEqual(['Notes/a.md','Notes/sub/b.md']);
+  expect(plan.pages[0]?.markdown).toBe('# Title\n[[Notes/sub/b|sub\\b]]\nNext');
+  expect(plan.issues.some(i=>i.source==='Wiki/../outside.wiki' && i.reason.includes('Unsupported file name'))).toBe(true);
+  expect(()=>planImport([],null as never)).toThrow('separate source and destination');
+ });
+ it('guards normalizeSettings, reportText, combinedReport, preview, and onunload',async()=>{
+  expect(normalizeSettings([] as never)).toEqual(DEFAULT_SETTINGS);
+  expect(reportText(null as never,null as never,null as never)).toContain('No conversion warnings.');
+  expect(combinedReport([null as never,{source:'Wiki',destination:'Notes',issues:null as never}])).toContain('No conversion warnings.');
+  const {plugin}=setup();
+  await expect(plugin.preview('','Notes')).rejects.toThrow('separate source and destination');
+  const plan=await plugin.preview('Wiki','Notes','   ');
+  expect(plan.pages.length).toBe(2);
+  bindPro({isPro:()=>true,onChange:()=>()=>undefined} as never);
+  plugin.onunload();
+  plugin.onunload();
+  expect(plugin.pro).toBeNull();
+  expect(isPro()).toBe(false);
  });
 });
