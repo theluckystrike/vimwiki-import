@@ -16,5 +16,26 @@ export class VimwikiImportSettingTab extends PluginSettingTab {
 		return [...this.productSettingDefinitions(), ...helloSettingItems()];
 	}
 
-	productSettingDefinitions(): SettingDefinitionItem[] { return [{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'vimwiki-import', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : [])]; }
+	productSettingDefinitions(): SettingDefinitionItem[] {
+		return [
+			{
+				name: 'Pro catalog value',
+				visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch',
+				render: (setting: Setting) => {
+					setting.settingEl.empty();
+					renderProValueCard(setting.settingEl, {
+						pluginId: 'vimwiki-import',
+						surface: 'settings',
+						detail: PRO_UI.proSummary,
+						proFeatures: [
+							'Map Vimwiki diary files into ISO daily note paths automatically',
+							'Generate a saved unresolved-link report across all imported folders',
+							'Audit broken wiki targets in one combined Markdown summary note',
+						],
+					});
+				},
+			},
+			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+		];
+	}
 }
